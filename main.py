@@ -6,11 +6,14 @@ import network
 import dht
 from machine import ADC, PWM, Pin
 from umqtt.simple import MQTTClient
-from wifi_secrets import WIFI_SSID, WIFI_PASSWORD
 
 # ============================================================
 # KONFIGURASI
 # ============================================================
+# Ganti dengan nama WiFi & password asli kamu (jangan pakai Wokwi-GUEST)
+WIFI_SSID = ""
+WIFI_PASSWORD = ""
+
 # Broker publik HiveMQ (tanpa login, tanpa TLS).
 MQTT_SERVER = "broker.hivemq.com"
 MQTT_PORT = 1883
