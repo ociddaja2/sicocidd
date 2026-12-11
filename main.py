@@ -1,4 +1,4 @@
-# Stress-Relief Companion Doll
+# Environment Classifier + Focus Companion
 # MicroPython - ESP32 Fisik (3 LED Terpisah: Merah, Kuning, Hijau)
 import time
 import json
@@ -7,29 +7,28 @@ import dht
 from machine import ADC, PWM, Pin
 from umqtt.simple import MQTTClient
 
+try:
+    from device_config import (
+        WIFI_SSID,
+        WIFI_PASSWORD,
+        TEAM_ID,
+        MQTT_SERVER,
+        MQTT_PORT,
+    )
+except ImportError:
+    raise RuntimeError(
+        "Buat device_config.py dari device_config.example.py sebelum upload"
+    )
+
 # ============================================================
 # KONFIGURASI
 # ============================================================
-# Ganti dengan nama WiFi & password asli kamu (jangan pakai Wokwi-GUEST)
-WIFI_SSID = ""
-WIFI_PASSWORD = ""
-
-# Broker publik HiveMQ (tanpa login, tanpa TLS).
-MQTT_SERVER = "broker.hivemq.com"
-MQTT_PORT = 1883
-
-# Harus sama persis dengan TEAM_ID di dashboard Colab.
-TEAM_ID = "cumihitam"
 CLIENT_ID = "doll-" + TEAM_ID
 
 TOPIC_DATA = "sic8/%s/doll/data" % TEAM_ID
 TOPIC_STATUS = "sic8/%s/doll/status" % TEAM_ID
 TOPIC_CMD = "sic8/%s/doll/cmd" % TEAM_ID
 
-# Ambang Level 1.
-TEMP_MAX = 30.0
-LUX_MIN = 200.0
-BTN_THRESHOLD = 3
 BTN_WINDOW_MS = 60000
 
 # ============================================================
@@ -80,9 +79,9 @@ GREEN  = (0, 0, 1)
 IDLE_LED = OFF
 
 COLOR_SEV = {
-    "green": 0,
-    "yellow": 1,
-    "red": 2,
+    "COOL": 0,
+    "COMFORTABLE": 1,
+    "WARM": 2,
 }
 
 # ============================================================
@@ -99,8 +98,7 @@ temp = None
 hum = None
 lux = 0.0
 
-env_warn = False
-warning_txt = "OK"
+warning_txt = "NO_MODEL"
 response = "NORMAL"
 
 presses = []
@@ -113,6 +111,7 @@ cmd_state = None
 cmd_color = None
 cmd_tip = ""
 cmd_time = None
+cmd_confidence = None
 
 wlan = network.WLAN(network.STA_IF)
 wlan.active(True)
@@ -166,6 +165,10 @@ def read_lux():
 # WIFI & MQTT
 # ============================================================
 def wifi_connect(timeout_ms=15000):
+    if not WIFI_SSID:
+        print("WIFI_SSID belum diisi; berjalan tanpa koneksi Wi-Fi")
+        return
+
     wlan.connect(WIFI_SSID, WIFI_PASSWORD)
     t0 = time.ticks_ms()
 
@@ -184,7 +187,7 @@ def wifi_connect(timeout_ms=15000):
         print("WiFi connected:", wlan.ifconfig())
     else:
         print(
-            "WiFi belum tersambung; Level 1 tetap berjalan, "
+            "WiFi belum tersambung; Pomodoro tetap berjalan, "
             "mencoba lagi di latar belakang"
         )
 
@@ -192,7 +195,7 @@ def wifi_connect(timeout_ms=15000):
 def wifi_service(now):
     global last_wifi_try, mqtt_ok
 
-    if wlan.isconnected():
+    if not WIFI_SSID or wlan.isconnected():
         return
 
     mqtt_ok = False
@@ -300,10 +303,10 @@ def publish_status(event, elapsed=None):
 
 
 # ============================================================
-# PERINTAH LEVEL 2 DAN KONFIGURASI POMODORO
+# INFERENCE ML DAN KONFIGURASI POMODORO
 # ============================================================
 def on_message(topic, msg):
-    global cmd_state, cmd_color, cmd_tip, cmd_time
+    global cmd_state, cmd_color, cmd_tip, cmd_time, cmd_confidence
     global focus_ms, break_ms
 
     try:
@@ -315,12 +318,43 @@ def on_message(topic, msg):
     if not isinstance(d, dict):
         return
 
-    color = d.get("color")
+    predicted_class = d.get("class", d.get("predicted_class"))
+    has_prediction = (
+        isinstance(predicted_class, str)
+        and predicted_class in COLOR_SEV
+    )
+    if has_prediction:
+        cmd_state = predicted_class
+        cmd_color = {
+            "COOL": "green",
+            "COMFORTABLE": "yellow",
+            "WARM": "red",
+        }[predicted_class]
+        confidence = d.get("confidence")
+        if isinstance(confidence, (int, float)) and 0 <= confidence <= 1:
+            cmd_confidence = float(confidence)
+        else:
+            cmd_confidence = None
+        cmd_tip = ""
+        cmd_time = time.ticks_ms()
+        print(
+            "[ML] class=%s confidence=%s"
+            % (cmd_state, cmd_confidence)
+        )
+    else:
+        color = d.get("color")
+        if color not in ("green", "yellow", "red"):
+            color = None
 
-    if color in COLOR_SEV:
+    if not has_prediction and color in ("green", "yellow", "red"):
         cmd_color = color
-        cmd_state = d.get("state", "?")
+        cmd_state = {
+            "green": "COOL",
+            "yellow": "COMFORTABLE",
+            "red": "WARM",
+        }[color]
         cmd_tip = d.get("tip", "")
+        cmd_confidence = None
         cmd_time = time.ticks_ms()
 
         print(
@@ -464,8 +498,7 @@ def timer_service(now):
 # SENSOR
 # ============================================================
 def sensor_service(now):
-    global temp, hum, lux
-    global env_warn, warning_txt, last_sensor
+    global temp, hum, lux, warning_txt, last_sensor
 
     if time.ticks_diff(now, last_sensor) < DHT_INTERVAL_MS:
         return
@@ -489,19 +522,11 @@ def sensor_service(now):
 
     lux = read_lux()
 
-    hot = temp is not None and temp > TEMP_MAX
-    dark = lux < LUX_MIN
-
-    env_warn = hot or dark
-
-    if hot and dark:
-        warning_txt = "Suhu panas & cahaya redup"
-    elif hot:
-        warning_txt = "Suhu panas"
-    elif dark:
-        warning_txt = "Cahaya redup"
-    else:
-        warning_txt = "OK"
+    prediction_is_fresh = (
+        cmd_time is not None
+        and time.ticks_diff(now, cmd_time) < CMD_TTL_MS
+    )
+    warning_txt = cmd_state if prediction_is_fresh else "NO_MODEL"
 
     print(
         "[SENSOR] T=%s H=%s lux=%d btn60=%d "
@@ -519,34 +544,24 @@ def sensor_service(now):
 
 
 # ============================================================
-# RESPONS LEVEL 1 + LEVEL 2 -> 3 LED TERPISAH DAN BUZZER
+# RESPONS PREDIKSI ML -> 3 LED TERPISAH DAN BUZZER
 # ============================================================
 def evaluate(now):
-    local = 0
-    name = "NORMAL"
-
-    if press_count(now) >= BTN_THRESHOLD:
-        local = 2
-        name = "STRESS_BTN"
-
-    elif env_warn:
-        local = 1
-        name = "ENV_WARN"
-
-    l2 = 0
-
     if (
-        cmd_time is not None
-        and time.ticks_diff(now, cmd_time) < CMD_TTL_MS
+        cmd_time is None
+        or time.ticks_diff(now, cmd_time) >= CMD_TTL_MS
     ):
-        l2 = COLOR_SEV.get(cmd_color, 0)
+        return 0, "NO_MODEL"
 
-    eff = max(local, l2)
+    if cmd_state in COLOR_SEV:
+        return COLOR_SEV[cmd_state], cmd_state
 
-    if eff > local:
-        name = "ML_HIGH" if eff == 2 else "ML_MODERATE"
-
-    return eff, name
+    legacy_severity = {
+        "green": 0,
+        "yellow": 1,
+        "red": 2,
+    }
+    return legacy_severity.get(cmd_color, 0), cmd_state
 
 
 def response_service(now):
@@ -562,16 +577,17 @@ def response_service(now):
     blink_fast = (now // 400) % 2 == 0
     blink_slow = (now // 1000) % 2 == 0
 
-    if eff == 2:
+    if name == "WARM":
         # LED Merah berkedip cepat
         set_led(RED if blink_fast else OFF)
 
-    elif eff == 1:
-        # LED Kuning berkedip cepat
-        set_led(YELLOW if blink_fast else OFF)
+    elif name == "COMFORTABLE":
+        set_led(YELLOW)
+
+    elif name == "COOL":
+        set_led(GREEN)
 
     elif mode == FOCUS:
-        # LED Hijau menyala terus saat Focus
         set_led(GREEN)
 
     elif mode == BREAK:
@@ -581,14 +597,12 @@ def response_service(now):
     else:
         set_led(IDLE_LED)
 
-    if eff > 0:
-        interval = 6000 if eff == 2 else 12000
-
+    if eff == 2:
         if (
             eff > prev_eff
-            or time.ticks_diff(now, last_alert_beep) >= interval
+            or time.ticks_diff(now, last_alert_beep) >= 6000
         ):
-            beep(600 if eff == 2 else 900, 120)
+            beep(600, 120)
             last_alert_beep = time.ticks_ms()
 
     prev_eff = eff
@@ -613,6 +627,8 @@ def publish_service(now):
         "mode": mode,
         "warning": warning_txt,
         "response": response,
+        "prediction": cmd_state,
+        "confidence": cmd_confidence,
     })
 
     if safe_publish(TOPIC_DATA, payload):
@@ -628,7 +644,7 @@ print(
     "[POMODORO] Durasi awal: fokus=%d menit, break=%d menit"
     % (focus_ms // 60000, break_ms // 60000)
 )
-print("Level 1 aktif. Tekan tombol untuk mulai fokus.")
+print("Sensor aktif; prediksi ML akan mengendalikan LED dan buzzer.")
 
 while True:
     now = time.ticks_ms()
