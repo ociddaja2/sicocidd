@@ -111,7 +111,13 @@ if mode == "Uji model manual":
     with st.form("manual_prediction"):
         temp = st.number_input("Suhu (°C)", value=27.0, step=0.5)
         hum = st.number_input("Kelembapan (%)", value=60.0, step=1.0)
-        lux = st.number_input("Cahaya (lux)", value=300.0, min_value=0.0, step=10.0)
+        light_level = st.number_input(
+            "Level cahaya relatif (ADC 0–4095)",
+            value=1500.0,
+            min_value=0.0,
+            max_value=4095.0,
+            step=50.0,
+        )
         submitted = st.form_submit_button("Prediksi")
 
     if submitted:
@@ -119,7 +125,11 @@ if mode == "Uji model manual":
         if model is None:
             st.error("Model belum tersedia. Jalankan `python -m ml.train_model` terlebih dahulu.")
         else:
-            features = features_from_payload({"temp": temp, "hum": hum, "lux": lux})
+            features = features_from_payload({
+                "temp": temp,
+                "hum": hum,
+                "light_level": light_level,
+            })
             label = str(model.predict([features])[0])
             probabilities = model.predict_proba([features])[0]
             confidence = float(max(probabilities))
@@ -171,7 +181,10 @@ else:
             columns = st.columns(3)
             columns[0].metric("Suhu", "{:.1f} °C".format(latest_reading["temp"]))
             columns[1].metric("Kelembapan", "{:.1f} %".format(latest_reading["hum"]))
-            columns[2].metric("Cahaya", "{:.1f} lux".format(latest_reading["lux"]))
+            columns[2].metric(
+                "Level cahaya relatif",
+                "{:.0f} / 4095 ADC".format(latest_reading["light_level"]),
+            )
             st.caption("Waktu diterima: {}".format(latest_reading["time"]))
         else:
             st.info("Menunggu data sensor ESP32.")
@@ -181,6 +194,6 @@ else:
             chart_data["time"] = pd.to_datetime(chart_data["timestamp"], unit="s")
             chart_data = chart_data.set_index("time")
             st.subheader("Riwayat sensor")
-            st.line_chart(chart_data[["temp", "hum", "lux"]])
+            st.line_chart(chart_data[["temp", "hum", "light_level"]])
 
     render_live_dashboard()

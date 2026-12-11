@@ -4,7 +4,7 @@ import re
 from ml.config import TEAM_ID
 
 
-FEATURES = ("temp", "hum", "lux")
+FEATURES = ("temp", "hum", "light_level")
 LABELS = ("COOL", "COMFORTABLE", "WARM")
 
 
@@ -32,5 +32,7 @@ def features_from_payload(payload):
         value = float(value)
         if not math.isfinite(value):
             raise ValueError("Fitur sensor '{}' harus bernilai finite".format(name))
+        if name == "light_level" and not 0 <= value <= 4095:
+            raise ValueError("Fitur sensor 'light_level' harus berada pada 0-4095")
         values.append(value)
     return values

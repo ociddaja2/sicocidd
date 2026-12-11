@@ -6,15 +6,25 @@ from ml.train_model import split_by_session
 
 class SchemaTests(unittest.TestCase):
     def test_features_are_returned_in_model_order(self):
-        payload = {"lux": 120, "hum": 55, "temp": 27.5}
+        payload = {"light_level": 120, "hum": 55, "temp": 27.5}
         self.assertEqual(features_from_payload(payload), [27.5, 55.0, 120.0])
-        self.assertEqual(FEATURES, ("temp", "hum", "lux"))
+        self.assertEqual(FEATURES, ("temp", "hum", "light_level"))
 
     def test_rejects_missing_or_non_finite_sensor_values(self):
         with self.assertRaises(ValueError):
             features_from_payload({"temp": 27, "hum": 55})
         with self.assertRaises(ValueError):
-            features_from_payload({"temp": float("nan"), "hum": 55, "lux": 120})
+            features_from_payload({
+                "temp": float("nan"),
+                "hum": 55,
+                "light_level": 120,
+            })
+        with self.assertRaises(ValueError):
+            features_from_payload({
+                "temp": 27,
+                "hum": 55,
+                "light_level": 4096,
+            })
 
     def test_team_id_cannot_inject_mqtt_topic_segments(self):
         self.assertEqual(

@@ -1,9 +1,11 @@
 # SIC 8 — Environment Classifier
 
-Proyek ini memakai ESP32, DHT22, dan LDR untuk mengirim data sensor lewat MQTT.
-Classifier scikit-learn memprediksi `COOL`, `COMFORTABLE`, atau `WARM`; hasilnya
-dikirim kembali ke ESP32 untuk mengendalikan LED/buzzer dan ditampilkan di
-dashboard Streamlit. Pomodoro tetap berjalan sebagai fitur terpisah.
+Proyek ini memakai ESP32, DHT11, dan LDR untuk mengirim data sensor lewat MQTT.
+Nilai `light_level` adalah pembacaan ADC relatif (0–4095), bukan pengukuran lux
+terkalibrasi. Classifier scikit-learn memprediksi `COOL`, `COMFORTABLE`, atau
+`WARM`; hasilnya dikirim kembali ke ESP32 untuk mengendalikan LED/buzzer dan
+ditampilkan di dashboard Streamlit. Pomodoro tetap berjalan sebagai fitur
+terpisah.
 
 Prediksi ini mengklasifikasikan kondisi lingkungan, bukan mengukur atau
 mendiagnosis stres. Label dataset harus ditentukan manusia berdasarkan protokol
@@ -29,13 +31,18 @@ Jika PowerShell menolak aktivasi environment, panggil executable langsung:
 
 ## 2. Siapkan ESP32
 
-1. Salin `device_config.example.py` menjadi `device_config.py`.
-2. Isi nama Wi-Fi, password Wi-Fi, dan `TEAM_ID` pada `device_config.py`.
-   Jangan commit atau bagikan file tersebut. `TEAM_ID` harus sama dengan nilai
-   `TEAM_ID` di `ml/config.py`; default keduanya adalah `cumihitam`.
-3. Hubungkan DHT22 ke GPIO 15, LDR ke ADC GPIO 34, tombol ke GPIO 4, LED ke
-   GPIO 25/26/27 melalui resistor, dan buzzer ke GPIO 18. Gunakan 3.3 V dan
-   GND bersama; rangkaian LDR perlu pembagi tegangan yang sesuai.
+1. Isi `WIFI_SSID`, `WIFI_PASSWORD`, dan `TEAM_ID` langsung di bagian
+   konfigurasi `main.py`. Gunakan Wi-Fi 2.4 GHz untuk ESP32.
+2. `TEAM_ID` di `main.py` harus sama dengan `TEAM_ID` di `ml/config.py`;
+   default keduanya adalah `cumihitam`. Broker ESP32 diatur oleh
+   `MQTT_SERVER` dan `MQTT_PORT` di `main.py`; sesuaikan dengan broker yang
+   dipakai layanan ML.
+3. Hubungkan DHT11 ke GPIO 15, modul LDR `AO` ke ADC GPIO 34, tombol ke GPIO 4,
+   LED ke GPIO 25/26/27 melalui resistor, dan buzzer ke GPIO 18. Hubungkan
+   modul LDR `VCC` ke 3.3 V dan `GND` ke GND ESP32. Untuk modul LDR dengan pin
+   `AO`, gunakan output analog modul; tidak perlu menambah resistor eksternal.
+   Jika DHT11 tidak memiliki resistor pull-up, pasang sekitar 4.7–10 kΩ antara
+   DATA dan 3.3 V.
 4. Pastikan board sudah menjalankan MicroPython. Firmware ESP32 yang ada di
    folder hanya diperlukan jika board belum memiliki MicroPython.
 5. Hubungkan ESP32 dengan kabel USB data dan cari nama port serialnya, misalnya
@@ -43,15 +50,14 @@ Jika PowerShell menolak aktivasi environment, panggil executable langsung:
 
 ```powershell
 mpremote connect COM5 fs cp main.py :main.py
-mpremote connect COM5 fs cp device_config.py :device_config.py
 mpremote connect COM5 reset
 mpremote connect COM5 repl
 ```
 
-Ganti `COM5` dengan port board. Perintah `fs cp` hanya mengunggah dua file
-firmware itu; folder ML, dashboard, dataset, dan `.venv` tetap di komputer.
-Setelah reset, `main.py` berjalan otomatis. REPL menampilkan log sensor, MQTT,
-dan status prediksi. Komputer dan ESP32 harus bisa mengakses broker yang sama.
+Ganti `COM5` dengan port board. Perintah `fs cp` hanya mengunggah `main.py`;
+folder ML, dashboard, dataset, dan `.venv` tetap di komputer. Setelah reset,
+`main.py` berjalan otomatis. REPL menampilkan log sensor, MQTT, dan status
+prediksi. Komputer dan ESP32 harus bisa mengakses broker yang sama.
 Firmware yang dipakai sebelumnya sudah memerlukan `umqtt.simple`; jika library
 tersebut belum tersedia di board, pasang sekali dengan
 `mpremote connect COM5 mip install umqtt.simple` saat board dapat mengakses
@@ -107,11 +113,12 @@ Dashboard live menampilkan pembacaan sensor, prediksi, confidence, dan grafik
 historis. Pilih **Uji model manual** untuk menguji model tanpa MQTT; mode itu
 hanya menerima nilai manual dan tidak mengirim perintah ke aktuator.
 
-Jika memakai TEAM_ID lain, ubah nilainya di `device_config.py` dan
-`ml/config.py`.
+Jika memakai TEAM_ID lain, ubah nilainya di `main.py` dan `ml/config.py`.
 
 Gunakan hanya TEAM_ID unik. Broker contoh bersifat publik dan koneksi MQTT
 belum memakai TLS; jangan kirim kredensial atau data sensitif lewat topik itu.
+Karena password Wi-Fi sekarang berada di `main.py`, jangan commit atau
+membagikan file yang sudah diisi ke repository publik.
 
 ## 6. Validasi
 

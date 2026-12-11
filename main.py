@@ -7,22 +7,16 @@ import dht
 from machine import ADC, PWM, Pin
 from umqtt.simple import MQTTClient
 
-try:
-    from device_config import (
-        WIFI_SSID,
-        WIFI_PASSWORD,
-        TEAM_ID,
-        MQTT_SERVER,
-        MQTT_PORT,
-    )
-except ImportError:
-    raise RuntimeError(
-        "Buat device_config.py dari device_config.example.py sebelum upload"
-    )
-
 # ============================================================
 # KONFIGURASI
 # ============================================================
+# Isi Wi-Fi dan TEAM_ID sebelum mengunggah file ini ke ESP32.
+WIFI_SSID = ""
+WIFI_PASSWORD = ""
+TEAM_ID = "cumihitam"
+MQTT_SERVER = "broker.hivemq.com"
+MQTT_PORT = 1883
+
 CLIENT_ID = "doll-" + TEAM_ID
 
 TOPIC_DATA = "sic8/%s/doll/data" % TEAM_ID
@@ -58,7 +52,7 @@ BUZZ_DUTY = 150
 # ============================================================
 button = Pin(4, Pin.IN, Pin.PULL_UP)
 
-dht_sensor = dht.DHT22(Pin(15))
+dht_sensor = dht.DHT11(Pin(15))
 
 ldr = ADC(Pin(34))
 ldr.atten(ADC.ATTN_11DB)
@@ -96,7 +90,7 @@ state_start = time.ticks_ms()
 
 temp = None
 hum = None
-lux = 0.0
+light_level = 0
 
 warning_txt = "NO_MODEL"
 response = "NORMAL"
@@ -150,15 +144,8 @@ def set_led(state_tuple):
         _last_led = state_tuple
 
 
-def read_lux():
-    a = ldr.read()
-    a = max(1, min(4094, a))
-
-    v = a / 4095 * 3.3
-    res = 10000 * v / (3.3 - v)
-    light_lux = (50e3 * (10 ** 0.7) / res) ** (1 / 0.7)
-
-    return min(light_lux, 100000.0)
+def read_light_level():
+    return max(0, min(4095, ldr.read()))
 
 
 # ============================================================
@@ -498,7 +485,7 @@ def timer_service(now):
 # SENSOR
 # ============================================================
 def sensor_service(now):
-    global temp, hum, lux, warning_txt, last_sensor
+    global temp, hum, light_level, warning_txt, last_sensor
 
     if time.ticks_diff(now, last_sensor) < DHT_INTERVAL_MS:
         return
@@ -507,20 +494,23 @@ def sensor_service(now):
 
     try:
         dht_sensor.measure()
+        new_temp = dht_sensor.temperature()
+        new_hum = dht_sensor.humidity()
 
-        t = dht_sensor.temperature()
-        h = dht_sensor.humidity()
+        if not (-40 <= new_temp <= 80):
+            raise ValueError("suhu di luar rentang: {}".format(new_temp))
+        if not (0 <= new_hum <= 100):
+            raise ValueError("kelembapan di luar rentang: {}".format(new_hum))
 
-        if -40 <= t <= 80:
-            temp = t
-
-        if 0 <= h <= 100:
-            hum = h
+        temp = new_temp
+        hum = new_hum
 
     except Exception as e:
+        temp = None
+        hum = None
         print("[DHT] gagal baca:", e)
 
-    lux = read_lux()
+    light_level = read_light_level()
 
     prediction_is_fresh = (
         cmd_time is not None
@@ -529,12 +519,12 @@ def sensor_service(now):
     warning_txt = cmd_state if prediction_is_fresh else "NO_MODEL"
 
     print(
-        "[SENSOR] T=%s H=%s lux=%d btn60=%d "
+        "[SENSOR] T=%s H=%s light_adc=%d/4095 btn60=%d "
         "mode=%s resp=%s warn=%s"
         % (
             temp,
             hum,
-            lux,
+            light_level,
             press_count(now),
             mode,
             response,
@@ -622,7 +612,7 @@ def publish_service(now):
     payload = json.dumps({
         "temp": temp,
         "hum": hum,
-        "lux": round(lux, 1),
+        "light_level": light_level,
         "btn": press_count(now),
         "mode": mode,
         "warning": warning_txt,
